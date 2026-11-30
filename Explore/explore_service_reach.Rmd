@@ -119,8 +119,9 @@ results |>
 factor_map(reach_sf, "service_reach", reach_colors, "Service reach")
 ```
 
-Every source on the rapid list, sorted by category and then park. Steps 2 to 6 explain
-the scale, role, and visitation columns.
+Every source on the rapid list, sorted by category and then park. Click a column header
+to sort, or type in the boxes under the headers to filter. Steps 2 to 6 explain the
+scale, role, and visitation columns.
 
 ```{r final-table}
 results |>
@@ -133,8 +134,12 @@ results |>
             Scale = system_category,
             Population = population_estimate,
             `Park role` = park_role,
-            `Park visitation` = park_visitation_class) |>
-  show_table(height = "600px")
+            `Recreation visits` = round(park_rec_visits),
+            `Park visitation` = factor(park_visitation_class,
+                                       levels = c("High", "Moderate", "Low", "No data"))) |>
+  DT::datatable(rownames = FALSE, filter = "top",
+                options = list(pageLength = 25, scrollX = TRUE, autoWidth = TRUE)) |>
+  DT::formatRound(c("Population", "Recreation visits"), digits = 0)
 ```
 
 ## Step 1: Import sources and set aside inactive ones
@@ -330,6 +335,63 @@ factor_map(reach_sf, "park_role", role_colors, "Park role")
   Parks that fail may get most of their water from a utility, so their own largest system
   isn't treated as their main supply. The connection count doesn't reflect how much water
   each one supplies.
+
+Mean annual recreation visits for each rapid park, with the moderately busy
+(`r fmt(park_vis_moderate)`) and busy (`r fmt(park_vis_high)`) thresholds:
+
+```{r step5-distribution, fig.width = 8, fig.height = 4}
+# One row per rapid park. Inactive sources aren't assessed and carry no visitation, so
+# parks are taken from their assessed sources.
+park_visits <- results |>
+  filter(!is.na(park_visitation_class)) |>
+  distinct(park_unit, park_name, park_rec_visits, park_visitation_class)
+inactive_only_parks <- setdiff(results$park_unit, park_visits$park_unit)
+
+park_visits |>
+  filter(!is.na(park_rec_visits)) |>
+  mutate(Class = factor(park_visitation_class, levels = c("Low", "Moderate", "High"))) |>
+  ggplot(aes(park_rec_visits, fill = Class)) +
+  # Bins of 0.25 on the log scale, with edges at both thresholds
+  geom_histogram(binwidth = 0.25, boundary = log10(park_vis_moderate), color = "white") +
+  geom_vline(xintercept = c(park_vis_moderate, park_vis_high), linetype = "dashed") +
+  annotate("text", x = c(park_vis_moderate, park_vis_high), y = Inf, vjust = 1.5, hjust = -0.05,
+           label = c(paste("Moderately busy:", fmt(park_vis_moderate)), paste("Busy:", fmt(park_vis_high))),
+           size = 3.5) +
+  scale_x_log10(labels = scales::label_comma()) +
+  scale_fill_manual(values = c("Low" = "#DFCB34", "Moderate" = "#CB7223", "High" = "#8C2B0E"),
+                    labels = c("Low" = "Below moderately busy", "Moderate" = "Moderately busy", "High" = "Busy")) +
+  labs(x = paste0("Mean annual recreation visits, ", min(visitation_years), "-", max(visitation_years), " (log scale)"),
+       y = "Rapid parks", fill = NULL) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+`r nrow(park_visits)` rapid parks have assessed sources. `r sum(is.na(park_visits$park_rec_visits))` of
+them have no visitation data and aren't shown
+(`r paste(sort(park_visits$park_unit[is.na(park_visits$park_rec_visits)]), collapse = ", ")`).
+`r length(inactive_only_parks)` more rapid parks have only inactive sources. The busiest rapid
+parks:
+
+```{r step5-top-parks}
+results |>
+  group_by(park_unit) |>
+  summarize(sources = n(),
+            wide = sum(wide_reach),
+            passes = any(n_municipal < n_park_run, na.rm = TRUE),
+            .groups = "drop") |>
+  inner_join(filter(park_visits, !is.na(park_rec_visits)), by = "park_unit") |>
+  arrange(desc(park_rec_visits)) |>
+  head(25) |>
+  transmute(Rank = row_number(),
+            Park = park_unit,
+            Name = park_name,
+            `Recreation visits` = round(park_rec_visits),
+            `Visitation class` = park_visitation_class,
+            `Rapid sources` = sources,
+            `Wide-reach sources` = wide,
+            `Passes municipal check` = passes) |>
+  show_table(height = "500px", caption = "Rapid parks with the most recreation visits")
+```
 
 ```{r step5-counts}
 results |>
